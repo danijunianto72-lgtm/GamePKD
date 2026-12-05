@@ -220,9 +220,42 @@ async function loadAllAssets() {
   await Promise.all(tasks);
 }
 
-// 2b. AUDIO MANAGER
+// 2b. AUDIO MANAGER (BGM HTMLAudio + SFX Web Audio agar nol-delay di Android)
 const audios = {};
 let pendingHomeBgm = false;
+
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+let audioCtx = null;
+const sfxBuffers = {};
+const sfxVolumes = {
+  bomb: 0.25,
+  slash: 0.50,
+  coin: 0.15,
+  pause: 0.55,
+};
+
+function ensureAudioContext() {
+  if (!AudioCtx) return null;
+  if (!audioCtx) {
+    audioCtx = new AudioCtx();
+  }
+  if (audioCtx.state === "suspended") {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+function loadSfxBuffer(name, src) {
+  const ctxAudio = ensureAudioContext();
+  if (!ctxAudio) return;
+  fetch(src)
+    .then((res) => res.arrayBuffer())
+    .then((buf) => ctxAudio.decodeAudioData(buf))
+    .then((decoded) => {
+      sfxBuffers[name] = decoded;
+    })
+    .catch(() => {});
+}
 
 function createAudio(src, { loop = false, volume = 0.6 } = {}) {
   const audio = new Audio(src);
@@ -243,11 +276,15 @@ function createAudio(src, { loop = false, volume = 0.6 } = {}) {
 function initAudio() {
   audios.home = createAudio("assets/audios/home.mp3", { loop: true, volume: 0.45 });
   audios.main = createAudio("assets/audios/main.mp3", { loop: true, volume: 0.55 });
-  audios.walk = createAudio("assets/audios/walk.mp3", { loop: true, volume: 0.16 });
-  audios.bomb = createAudio("assets/audios/bomb.mp3", { volume: 0.25 });
-  audios.slash = createAudio("assets/audios/slash.mp3", { volume: 0.50 });
-  audios.coin = createAudio("assets/audios/coin.mp3", { volume: 0.15 });
-  audios.pause = createAudio("assets/audios/pause.mp3", { volume: 0.55 });
+  audios.bomb = createAudio("assets/audios/bomb.mp3", { volume: sfxVolumes.bomb });
+  audios.slash = createAudio("assets/audios/slash.mp3", { volume: sfxVolumes.slash });
+  audios.coin = createAudio("assets/audios/coin.mp3", { volume: sfxVolumes.coin });
+  audios.pause = createAudio("assets/audios/pause.mp3", { volume: sfxVolumes.pause });
+
+  loadSfxBuffer("bomb", "assets/audios/bomb.mp3");
+  loadSfxBuffer("slash", "assets/audios/slash.mp3");
+  loadSfxBuffer("coin", "assets/audios/coin.mp3");
+  loadSfxBuffer("pause", "assets/audios/pause.mp3");
 }
 
 function playBgm(name, restart = true) {
@@ -274,41 +311,27 @@ function playBgm(name, restart = true) {
     });
 }
 
-function stopWalkAudio() {
-  if (audios.walk && !audios.walk.paused) {
-    audios.walk.pause();
-    audios.walk.currentTime = 0;
-  }
-}
-
 function stopGameplayAudio() {
   if (audios.main && !audios.main.paused) {
     audios.main.pause();
     audios.main.currentTime = 0;
   }
-  stopWalkAudio();
-}
-
-function updateWalkAudio() {
-  const walk = audios.walk;
-  if (!walk) return;
-
-  const shouldWalk =
-    gameState === "playing" &&
-    horde.length > 0 &&
-    horde[0].onGround &&
-    horde[0].takeoffTimer <= 0;
-
-  if (shouldWalk) {
-    if (walk.paused) {
-      walk.play().catch(() => {});
-    }
-  } else if (!walk.paused) {
-    walk.pause();
-  }
 }
 
 function playSfx(name) {
+  const ctxAudio = ensureAudioContext();
+  const buffer = sfxBuffers[name];
+  if (ctxAudio && buffer) {
+    const source = ctxAudio.createBufferSource();
+    source.buffer = buffer;
+    const gain = ctxAudio.createGain();
+    gain.gain.value = sfxVolumes[name] ?? 0.5;
+    source.connect(gain);
+    gain.connect(ctxAudio.destination);
+    source.start(0);
+    return;
+  }
+
   const base = audios[name];
   if (!base) return;
   const sfx = base.cloneNode();
@@ -317,6 +340,7 @@ function playSfx(name) {
 }
 
 function unlockHomeBgmOnGesture(e) {
+  ensureAudioContext();
   if (!pendingHomeBgm || gameState !== "ready") return;
   if (e.type === "keydown" && (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW")) {
     return;
@@ -887,7 +911,6 @@ function startGame() {
   pauseBtn.textContent = "⏸ Pause";
   pauseBtn.classList.remove("hidden");
   playBgm("main", true);
-  updateWalkAudio();
 }
 
 function pauseGame() {
@@ -898,7 +921,6 @@ function pauseGame() {
   if (audios.main && !audios.main.paused) {
     audios.main.pause();
   }
-  updateWalkAudio();
   playSfx("pause");
   pauseBtn.textContent = "▶ Lanjut";
   pauseOverlay.classList.remove("hidden");
@@ -910,7 +932,6 @@ function resumeGame() {
   lastTime = 0;
   playSfx("pause");
   playBgm("main", false);
-  updateWalkAudio();
   pauseBtn.textContent = "⏸ Pause";
   pauseOverlay.classList.add("hidden");
 }
@@ -928,7 +949,6 @@ function gameOver() {
   isJumpHeld = false;
   activeJumpCommand = null;
   activeBird = null;
-  stopWalkAudio();
   pauseBtn.classList.add("hidden");
   pauseOverlay.classList.add("hidden");
   syncRunRecords();
@@ -1316,9 +1336,6 @@ function update(dt) {
     gameOver();
     return;
   }
-
-  // Kontrol suara langkah kaki (berhenti saat lompat, nyala lagi saat di tanah)
-  updateWalkAudio();
 
   // 5c. Update Active Bird mengikuti posisi & lompatan leader
   if (activeBird) {

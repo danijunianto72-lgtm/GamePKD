@@ -32,6 +32,7 @@
       height: 900px;
       transform: translate(-50%, -50%);
       transform-origin: center center;
+      will-change: transform;
       overflow: hidden;
       background: #000;
     }
@@ -52,7 +53,8 @@
       align-items: center;
       pointer-events: none;
       font-weight: 700;
-      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85);
+      contain: layout style;
       z-index: 10;
     }
 
@@ -62,12 +64,11 @@
     }
 
     .badge {
-      background: rgba(0, 0, 0, 0.55);
+      background: rgba(0, 0, 0, 0.72);
       padding: 12px 22px;
       border-radius: 999px;
       font-size: 22px;
       border: 1px solid rgba(255, 255, 255, 0.2);
-      backdrop-filter: blur(4px);
     }
 
     .badge.buff {
@@ -209,14 +210,8 @@
     }
 
     @keyframes titleFloat {
-      0%, 100% {
-        transform: translateY(0);
-        text-shadow: 0 6px 24px rgba(0, 0, 0, 0.9);
-      }
-      50% {
-        transform: translateY(-6px);
-        text-shadow: 0 10px 28px rgba(45, 212, 191, 0.35), 0 6px 24px rgba(0, 0, 0, 0.9);
-      }
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-6px); }
     }
 
     .btn-start-pill {
@@ -240,11 +235,11 @@
       content: "";
       position: absolute;
       top: -20%;
-      left: -40%;
-      width: 32%;
+      left: 0;
+      width: 34%;
       height: 140%;
       background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
-      transform: skewX(-24deg);
+      transform: translateX(-160%) skewX(-24deg);
       animation: startShimmer 3.2s ease-in-out infinite;
     }
 
@@ -254,8 +249,8 @@
     }
 
     @keyframes startShimmer {
-      0%, 55% { left: -45%; }
-      100% { left: 130%; }
+      0%, 55% { transform: translateX(-160%) skewX(-24deg); }
+      100% { transform: translateX(420%) skewX(-24deg); }
     }
 
     .btn-start-pill:hover {
@@ -306,14 +301,13 @@
 
     .pause-btn {
       pointer-events: auto;
-      background: rgba(0, 0, 0, 0.6);
+      background: rgba(0, 0, 0, 0.72);
       color: #f9fafb;
       padding: 12px 22px;
       border-radius: 999px;
       font-size: 20px;
       font-weight: 700;
       border: 1px solid rgba(255, 255, 255, 0.28);
-      backdrop-filter: blur(4px);
       cursor: pointer;
       transition: transform 0.1s, background 0.15s;
     }
