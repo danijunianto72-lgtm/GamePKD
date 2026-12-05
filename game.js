@@ -19,6 +19,9 @@ const overlay = document.getElementById("overlay");
 const overlayTitle = document.getElementById("overlayTitle");
 const overlayDesc = document.getElementById("overlayDesc");
 const startBtn = document.getElementById("startBtn");
+const loadingAnim = document.getElementById("loadingAnim");
+const loadingBarFill = document.getElementById("loadingBarFill");
+const loadingPercent = document.getElementById("loadingPercent");
 
 // 1. KONFIGURASI GAME (RESOLUSI TETAP 16:9 - 1600x900)
 const CONFIG = {
@@ -42,20 +45,27 @@ const CONFIG = {
   BIRD_SAVE_SIZE: 132,
   // Bomb 1:1
   BOMB_SIZE: 96,
+  // Horse 1:1
+  HORSE_SIZE: 176,
+  // Danger 1:1
+  DANGER_SIZE: 120,
+  // Fire 1:1
+  FIRE_SIZE: 180,
   // Explosion 1:1
   EXPLOSION_SIZE: 210,
   // Tile 1:1
   TILE_SIZE: 192,
 
-  // Offset agar kaki karakter, kurungan, box, & bomb pas menempel di permukaan tile
+  // Offset agar kaki karakter, kurungan, box, bomb, & kuda pas menempel di permukaan tile
   CHAR_GROUND_OFFSET: 28,
   HEART_GROUND_OFFSET: 22,
   BOX_GROUND_OFFSET: 16,
   BOMB_GROUND_OFFSET: 12,
+  HORSE_GROUND_OFFSET: 18,
 
   GROUND_Y: 0, // Diatur otomatis saat resize
   LEADER_X: 0, // Diatur otomatis saat resize
-  FOLLOWER_SPACING: 86,
+  FOLLOWER_SPACING: 52,
 
  // Fisika & Variable Jump + Stagger (lompat 1 per 1)
   BASE_SPEED: 11.5,
@@ -65,16 +75,18 @@ const CONFIG = {
   BIRD_SLOW_FACTOR: 0.55,
   BIRD_SLOW_MIN_SPEED: 10.0,
   BOX_SCORE_STEP: 1200,
-  BOMB_START_SCORE: 500,
-  COIN_START_SCORE: 500,
+  BOMB_START_SCORE: 300,
+  COIN_START_SCORE: 250,
   FLOAT_HEART_START_SCORE: 1000,
+  HORSE_DANGER_FRAMES: 96,
+  HORSE_SPAWN_COOLDOWN: 660,
   GRAVITY: 1.55,           // Gravitasi normal lebih cepat turun untuk tap pendek
   HOLD_GRAVITY_MULT: 0.20, // Saat ditahan, gravitasi lebih ringan (melayang)
   HOLD_BOOST: 0,           // Tanpa dorongan ekstra agar puncak lompat tetap di dalam layar
   JUMP_FORCE: -17,         // Loncatan awal pas untuk tap pendek
   MAX_HOLD_FRAMES: 16,     // Durasi maksimal tahan tombol untuk lompatan paling jauh
   TAKEOFF_FRAMES: 2,       // Durasi singkat jump-1 di tanah
-  JUMP_STAGGER_FRAMES: 5,  // Jeda antar karakter saat melompat 1 per 1
+  JUMP_STAGGER_FRAMES: 3,  // Jeda antar karakter saat melompat 1 per 1
   SCORE_RATE: 0.28,
 };
 
@@ -92,6 +104,10 @@ function getBombGroundY() {
 
 function getBoxGroundY() {
   return CONFIG.GROUND_Y - CONFIG.BOX_SIZE + CONFIG.BOX_GROUND_OFFSET;
+}
+
+function getHorseGroundY() {
+  return CONFIG.GROUND_Y - CONFIG.HORSE_SIZE + CONFIG.HORSE_GROUND_OFFSET;
 }
 
 function getFloatHeartBaseY() {
@@ -128,6 +144,9 @@ function resizeCanvas() {
   for (let i = 0; i < bombs.length; i++) {
     bombs[i].y = getBombGroundY();
   }
+  for (let i = 0; i < horses.length; i++) {
+    horses[i].y = getHorseGroundY();
+  }
   for (let i = 0; i < horde.length; i++) {
     if (gameState === "ready") {
       horde[i].x = CONFIG.LEADER_X;
@@ -159,6 +178,9 @@ const assets = {
   bird: [],
   birdSave: [],
   bomb: [],
+  horse: [],
+  danger: [],
+  fire: [],
   explosion: [],
   bg: [],
   tile: [],
@@ -207,6 +229,15 @@ async function loadAllAssets() {
   for (let i = 1; i <= 4; i++) {
     tasks.push(loadImage(`assets/enemys/bomb-${i}.png`).then((img) => (assets.bomb[i - 1] = img)));
   }
+  for (let i = 1; i <= 8; i++) {
+    tasks.push(loadImage(`assets/enemys/horse-${i}.png`).then((img) => (assets.horse[i - 1] = img)));
+  }
+  for (let i = 1; i <= 3; i++) {
+    tasks.push(loadImage(`assets/objects/danger-${i}.png`).then((img) => (assets.danger[i - 1] = img)));
+  }
+  for (let i = 1; i <= 3; i++) {
+    tasks.push(loadImage(`assets/objects/fire-${i}.png`).then((img) => (assets.fire[i - 1] = img)));
+  }
   for (let i = 1; i <= 5; i++) {
     tasks.push(loadImage(`assets/objects/explosion-${i}.png`).then((img) => (assets.explosion[i - 1] = img)));
   }
@@ -217,12 +248,25 @@ async function loadAllAssets() {
     tasks.push(loadImage(`assets/maps/tile-${i}.png`).then((img) => (assets.tile[i - 1] = img)));
   }
 
-  await Promise.all(tasks);
+  let loadedCount = 0;
+  const totalCount = tasks.length;
+  const trackedTasks = tasks.map((task) =>
+    task.then((res) => {
+      loadedCount++;
+      const pct = Math.round((loadedCount / totalCount) * 100);
+      loadingBarFill.style.width = `${pct}%`;
+      loadingPercent.textContent = `${pct}%`;
+      return res;
+    })
+  );
+
+  await Promise.all(trackedTasks);
 }
 
 // 2b. AUDIO MANAGER (BGM HTMLAudio + SFX Web Audio agar nol-delay di Android)
 const audios = {};
 let pendingHomeBgm = false;
+let homeAudioUnlocked = false;
 
 const AudioCtx = window.AudioContext || window.webkitAudioContext;
 let audioCtx = null;
@@ -232,6 +276,8 @@ const sfxVolumes = {
   slash: 0.50,
   coin: 0.15,
   pause: 0.55,
+  dangerHorse: 0.55,
+  fire: 0.55,
 };
 
 function ensureAudioContext() {
@@ -257,9 +303,9 @@ function loadSfxBuffer(name, src) {
     .catch(() => {});
 }
 
-function createAudio(src, { loop = false, volume = 0.6 } = {}) {
+function createAudio(src, { loop = false, volume = 0.6, preload = "auto" } = {}) {
   const audio = new Audio(src);
-  audio.preload = "auto";
+  audio.preload = preload;
   audio.loop = loop;
   audio.volume = volume;
   if (loop) {
@@ -274,17 +320,34 @@ function createAudio(src, { loop = false, volume = 0.6 } = {}) {
 }
 
 function initAudio() {
-  audios.home = createAudio("assets/audios/home.mp3", { loop: true, volume: 0.45 });
-  audios.main = createAudio("assets/audios/main.mp3", { loop: true, volume: 0.55 });
-  audios.bomb = createAudio("assets/audios/bomb.mp3", { volume: sfxVolumes.bomb });
-  audios.slash = createAudio("assets/audios/slash.mp3", { volume: sfxVolumes.slash });
-  audios.coin = createAudio("assets/audios/coin.mp3", { volume: sfxVolumes.coin });
-  audios.pause = createAudio("assets/audios/pause.mp3", { volume: sfxVolumes.pause });
+  // Prioritaskan preload home.mp3 terlebih dahulu agar cepat siap di menu awal
+  audios.home = createAudio("assets/audios/home.mp3", { loop: true, volume: 0.45, preload: "auto" });
+  audios.main = createAudio("assets/audios/main.mp3", { loop: true, volume: 0.55, preload: "metadata" });
+  audios.walkHorse = createAudio("assets/audios/walkHorse.mp3", { loop: true, volume: 0.45, preload: "metadata" });
+  audios.bomb = createAudio("assets/audios/bomb.mp3", { volume: sfxVolumes.bomb, preload: "metadata" });
+  audios.slash = createAudio("assets/audios/slash.mp3", { volume: sfxVolumes.slash, preload: "metadata" });
+  audios.coin = createAudio("assets/audios/coin.mp3", { volume: sfxVolumes.coin, preload: "metadata" });
+  audios.pause = createAudio("assets/audios/pause.mp3", { volume: sfxVolumes.pause, preload: "metadata" });
+  audios.dangerHorse = createAudio("assets/audios/dangerHorse.mp3", { volume: sfxVolumes.dangerHorse, preload: "metadata" });
+  audios.fire = createAudio("assets/audios/fire.mp3", { volume: sfxVolumes.fire, preload: "metadata" });
 
   loadSfxBuffer("bomb", "assets/audios/bomb.mp3");
   loadSfxBuffer("slash", "assets/audios/slash.mp3");
   loadSfxBuffer("coin", "assets/audios/coin.mp3");
   loadSfxBuffer("pause", "assets/audios/pause.mp3");
+  loadSfxBuffer("dangerHorse", "assets/audios/dangerHorse.mp3");
+  loadSfxBuffer("fire", "assets/audios/fire.mp3");
+}
+
+function preloadGameplayBgms() {
+  if (audios.main && audios.main.preload !== "auto") {
+    audios.main.preload = "auto";
+    audios.main.load();
+  }
+  if (audios.walkHorse && audios.walkHorse.preload !== "auto") {
+    audios.walkHorse.preload = "auto";
+    audios.walkHorse.load();
+  }
 }
 
 function playBgm(name, restart = true) {
@@ -304,11 +367,35 @@ function playBgm(name, restart = true) {
   target
     .play()
     .then(() => {
-      if (name === "home") pendingHomeBgm = false;
+      if (name === "home") {
+        pendingHomeBgm = false;
+        homeAudioUnlocked = true;
+      }
     })
     .catch(() => {
       if (name === "home") pendingHomeBgm = true;
     });
+}
+
+function stopWalkHorseAudio() {
+  if (audios.walkHorse && !audios.walkHorse.paused) {
+    audios.walkHorse.pause();
+    audios.walkHorse.currentTime = 0;
+  }
+}
+
+function updateWalkHorseAudio() {
+  const walkHorse = audios.walkHorse;
+  if (!walkHorse) return;
+
+  const shouldPlay = gameState === "playing" && horses.length > 0;
+  if (shouldPlay) {
+    if (walkHorse.paused) {
+      walkHorse.play().catch(() => {});
+    }
+  } else if (!walkHorse.paused) {
+    walkHorse.pause();
+  }
 }
 
 function stopGameplayAudio() {
@@ -316,6 +403,7 @@ function stopGameplayAudio() {
     audios.main.pause();
     audios.main.currentTime = 0;
   }
+  stopWalkHorseAudio();
 }
 
 function playSfx(name) {
@@ -341,6 +429,24 @@ function playSfx(name) {
 
 function unlockHomeBgmOnGesture(e) {
   ensureAudioContext();
+
+  // Jika user tap saat masih loading, buka kunci elemen audio home diam-diam
+  if (!homeAudioUnlocked && audios.home && gameState === "loading") {
+    audios.home.muted = true;
+    audios.home
+      .play()
+      .then(() => {
+        audios.home.pause();
+        audios.home.currentTime = 0;
+        audios.home.muted = false;
+        homeAudioUnlocked = true;
+      })
+      .catch(() => {
+        audios.home.muted = false;
+      });
+    return;
+  }
+
   if (!pendingHomeBgm || gameState !== "ready") return;
   if (e.type === "keydown" && (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW")) {
     return;
@@ -352,18 +458,20 @@ function unlockHomeBgmOnGesture(e) {
 }
 
 window.addEventListener("pointerdown", unlockHomeBgmOnGesture);
+window.addEventListener("touchend", unlockHomeBgmOnGesture);
+window.addEventListener("click", unlockHomeBgmOnGesture);
 window.addEventListener("keydown", unlockHomeBgmOnGesture);
 
-// 3. LOGIKA PROGRESI MAP BERDASARKAN SKOR
+// 3. LOGIKA PROGRESI MAP BERDASARKAN SKOR (PER KELIPATAN 500)
 function getStageConfig(score) {
   if (score < 500) return { bg: 1, tile: 1 };
-  if (score < 1750) return { bg: 2, tile: 1 };
-  if (score < 3000) return { bg: 3, tile: 2 };
-  if (score < 4000) return { bg: 4, tile: 3 };
-  if (score < 5000) return { bg: 5, tile: 3 };
+  if (score < 1000) return { bg: 2, tile: 1 };
+  if (score < 1500) return { bg: 3, tile: 2 };
+  if (score < 2000) return { bg: 4, tile: 3 };
+  if (score < 2500) return { bg: 5, tile: 3 };
 
-  // Mulai 6000 ke atas: kelipatan 1000 looping dari bg-3 -> bg-4 -> bg-5
-  const loopIndex = Math.floor((score - 5000) / 1000) % 3;
+  // Mulai 2500 ke atas: kelipatan 500 looping dari bg-3 -> bg-4 -> bg-5
+  const loopIndex = Math.floor((score - 2500) / 500) % 3;
   if (loopIndex === 0) return { bg: 3, tile: 2 };
   if (loopIndex === 1) return { bg: 4, tile: 3 };
   return { bg: 5, tile: 3 };
@@ -385,6 +493,9 @@ let floatHearts = [];
 let boxes = [];
 let coins = [];
 let bombs = [];
+let horses = [];
+let dangers = [];
+let fires = [];
 let explosions = [];
 let activeBird = null;
 
@@ -408,6 +519,7 @@ let nextBoxScore = CONFIG.BOX_SCORE_STEP;
 let pendingBoxSpawns = 0;
 let coinCooldownTiles = 0;
 let noBombTilesRemaining = 0;
+let horseSpawnTimer = 360;
 
 const RECORDS_STORAGE_KEY = "knightRunnerRecords";
 let records = {
@@ -516,6 +628,9 @@ function resetGame(isIdlePreview = false) {
   boxes = [];
   coins = [];
   bombs = [];
+  horses = [];
+  dangers = [];
+  fires = [];
   explosions = [];
   activeBird = null;
 
@@ -537,6 +652,7 @@ function resetGame(isIdlePreview = false) {
   pendingBoxSpawns = 0;
   coinCooldownTiles = 0;
   noBombTilesRemaining = 0;
+  horseSpawnTimer = 360;
 
   if (isIdlePreview) {
     fillIdleTilesToScreen();
@@ -592,8 +708,13 @@ function spawnCoinPattern(pattern, tileX) {
 
 function fillTilesToScreen() {
   const stage = getStageConfig(Math.floor(score));
+  const keepGroundSolid = dangers.length > 0 || horses.length > 0;
 
   while (nextTileX < canvas.width + CONFIG.TILE_SIZE * 3) {
+    if (keepGroundSolid) {
+      gapRemaining = 0;
+    }
+
     if (gapRemaining > 0) {
       gapRemaining--;
       tilesSinceLastHeart++;
@@ -748,8 +869,13 @@ function fillTilesToScreen() {
       solidTilesSinceGap++;
       solidRemaining--;
       if (solidRemaining <= 0) {
-        gapRemaining = Math.random() < 0.5 ? 1 : 2;
-        solidRemaining = 3 + Math.floor(Math.random() * 5);
+        if (keepGroundSolid) {
+          gapRemaining = 0;
+          solidRemaining = 4;
+        } else {
+          gapRemaining = Math.random() < 0.5 ? 1 : 2;
+          solidRemaining = 3 + Math.floor(Math.random() * 5);
+        }
         bombRunRemaining = 0;
       }
     }
@@ -893,11 +1019,14 @@ function showStartScreen() {
   gameState = "ready";
   updateRecordsDisplay();
   pauseBtn.classList.add("hidden");
-  pauseBtn.textContent = "⏸ Pause";
+  pauseBtn.textContent = "Pause";
   pauseOverlay.classList.add("hidden");
+  loadingAnim.classList.add("hidden");
+  overlay.classList.remove("loading-mode");
   overlay.classList.add("hidden");
   startScreen.classList.remove("hidden");
   playBgm("home", true);
+  preloadGameplayBgms();
 }
 
 function startGame() {
@@ -908,7 +1037,7 @@ function startGame() {
   startScreen.classList.add("hidden");
   overlay.classList.add("hidden");
   pauseOverlay.classList.add("hidden");
-  pauseBtn.textContent = "⏸ Pause";
+  pauseBtn.textContent = "Pause";
   pauseBtn.classList.remove("hidden");
   playBgm("main", true);
 }
@@ -921,8 +1050,9 @@ function pauseGame() {
   if (audios.main && !audios.main.paused) {
     audios.main.pause();
   }
+  updateWalkHorseAudio();
   playSfx("pause");
-  pauseBtn.textContent = "▶ Lanjut";
+  pauseBtn.textContent = "Lanjut";
   pauseOverlay.classList.remove("hidden");
 }
 
@@ -932,7 +1062,8 @@ function resumeGame() {
   lastTime = 0;
   playSfx("pause");
   playBgm("main", false);
-  pauseBtn.textContent = "⏸ Pause";
+  updateWalkHorseAudio();
+  pauseBtn.textContent = "Pause";
   pauseOverlay.classList.add("hidden");
 }
 
@@ -949,6 +1080,7 @@ function gameOver() {
   isJumpHeld = false;
   activeJumpCommand = null;
   activeBird = null;
+  stopWalkHorseAudio();
   pauseBtn.classList.add("hidden");
   pauseOverlay.classList.add("hidden");
   syncRunRecords();
@@ -962,6 +1094,8 @@ function gameOver() {
   overlayTitle.textContent = "Game Over";
   overlayDesc.innerHTML =
     'Skor: <strong id="goScore">0</strong> &nbsp;|&nbsp; Koin: <strong id="goCoins">0</strong>';
+  loadingAnim.classList.add("hidden");
+  overlay.classList.remove("loading-mode");
   startBtn.textContent = "Main Lagi";
   startBtn.classList.remove("hidden");
   overlay.classList.remove("hidden");
@@ -1022,6 +1156,30 @@ function updateExplosions(dt, scrollWorld) {
   }
 }
 
+function updateFires(dt, scrollWorld) {
+  for (let i = fires.length - 1; i >= 0; i--) {
+    const f = fires[i];
+    if (scrollWorld) {
+      f.x -= gameSpeed * dt;
+    }
+    f.elapsed += dt;
+    f.timer += dt;
+    if (f.timer >= 4) {
+      f.timer = 0;
+      f.frame = (f.frame + 1) % 3;
+    }
+
+    const fadeStart = f.duration * 0.45;
+    if (f.elapsed > fadeStart) {
+      f.alpha = Math.max(0, 1 - (f.elapsed - fadeStart) / (f.duration - fadeStart));
+    }
+
+    if (f.elapsed >= f.duration) {
+      fires.splice(i, 1);
+    }
+  }
+}
+
 function update(dt) {
   if (gameState !== "playing") {
     if (gameState === "ready" && horde.length > 0) {
@@ -1046,6 +1204,7 @@ function update(dt) {
       }
     } else if (gameState === "gameover") {
       updateExplosions(dt, false);
+      updateFires(dt, false);
     }
     return;
   }
@@ -1171,6 +1330,67 @@ function update(dt) {
 
   // 4e. Geser & animasikan Explosion (explosion-1 s/d explosion-5)
   updateExplosions(dt, true);
+
+  // 4f. Spawn & update Danger -> Horse (khusus BG-4 & BG-5)
+  if (stage.bg === 4 || stage.bg === 5) {
+    if (dangers.length === 0 && horses.length === 0) {
+      horseSpawnTimer -= dt;
+      if (horseSpawnTimer <= 0) {
+        dangers.push({
+          x: CONFIG.STAGE_W - CONFIG.DANGER_SIZE - 44,
+          y: CONFIG.GROUND_Y - CONFIG.DANGER_SIZE - 40,
+          size: CONFIG.DANGER_SIZE,
+          frame: 0,
+          animTimer: 0,
+          timer: CONFIG.HORSE_DANGER_FRAMES,
+        });
+        playSfx("dangerHorse");
+        gapRemaining = 0;
+        if (solidRemaining < 4) solidRemaining = 4;
+        horseSpawnTimer = CONFIG.HORSE_SPAWN_COOLDOWN + Math.random() * 300;
+      }
+    }
+  }
+
+  for (let i = dangers.length - 1; i >= 0; i--) {
+    const d = dangers[i];
+    d.timer -= dt;
+    d.animTimer += dt;
+    if (d.animTimer >= 6) {
+      d.animTimer = 0;
+      d.frame = (d.frame + 1) % 3;
+    }
+    if (d.timer <= 0) {
+      dangers.splice(i, 1);
+      horses.push({
+        x: CONFIG.STAGE_W + 20,
+        y: getHorseGroundY(),
+        size: CONFIG.HORSE_SIZE,
+        frame: 0,
+        timer: 0,
+        glowPhase: 0,
+        speed: gameSpeed + 9,
+      });
+    }
+  }
+
+  for (let i = horses.length - 1; i >= 0; i--) {
+    const hs = horses[i];
+    hs.x -= hs.speed * dt;
+    hs.glowPhase += 0.18 * dt;
+    hs.timer += dt;
+    if (hs.timer >= 3.5) {
+      hs.timer = 0;
+      hs.frame = (hs.frame + 1) % 8;
+    }
+    if (hs.x + hs.size < -40) {
+      horses.splice(i, 1);
+    }
+  }
+  updateWalkHorseAudio();
+
+  // 4g. Geser & animasikan Fire (fire-1 s/d fire-3)
+  updateFires(dt, true);
 
   // 5. Update setiap karakter dalam gerombolan
   const maxSpan = Math.max(CONFIG.LEADER_X - 40, 180);
@@ -1330,6 +1550,40 @@ function update(dt) {
     }
   }
 
+  // 5b2. Deteksi tabrakan Karakter dengan Horse (dilewati jika efek bird kebal aktif)
+  if (!isBombImmune) {
+    for (let i = 0; i < horses.length; i++) {
+      const hs = horses[i];
+      const hLeft = hs.x + hs.size * 0.16;
+      const hRight = hs.x + hs.size * 0.84;
+      const hTop = hs.y + hs.size * 0.34;
+      const hBottom = hs.y + hs.size - 12;
+
+      for (let j = horde.length - 1; j >= 0; j--) {
+        const c = horde[j];
+        const cLeft = c.x + c.w * 0.25;
+        const cRight = c.x + c.w * 0.75;
+        const cTop = c.y + c.h * 0.15;
+        const cBottom = c.y + c.h - 20;
+
+        if (cRight > hLeft && cLeft < hRight && cBottom > hTop && cTop < hBottom) {
+          horde.splice(j, 1);
+          fires.push({
+            x: c.x + (c.w - CONFIG.FIRE_SIZE) / 2,
+            y: c.y + c.h - CONFIG.FIRE_SIZE - 10,
+            size: CONFIG.FIRE_SIZE,
+            frame: 0,
+            timer: 0,
+            elapsed: 0,
+            duration: 28,
+            alpha: 1,
+          });
+          playSfx("fire");
+        }
+      }
+    }
+  }
+
   // Jika semua karakter habis -> Game Over
   if (horde.length === 0) {
     updateHUD();
@@ -1391,7 +1645,7 @@ function update(dt) {
       const dx = tCenterX - cCenterX;
       const dy = Math.abs(tCenterY - cCenterY);
 
-      if (dx > 40 && dx <= triggerDist && dy < 165) {
+      if (dx > -20 && dx <= triggerDist && dy < 185) {
         target.triggeredIds.add(c.id);
         c.isAttacking = true;
         c.attackFrame = 0;
@@ -1405,7 +1659,7 @@ function update(dt) {
     const h = hearts[i];
     triggerProximityAttack(h, h.size, h.size);
 
-    let collected = false;
+    let collector = null;
     for (let j = 0; j < horde.length; j++) {
       const c = horde[j];
       const padX = c.w * 0.2;
@@ -1416,12 +1670,17 @@ function update(dt) {
         c.y + padY < h.y + h.size &&
         c.y + c.h > h.y + 10
       ) {
-        collected = true;
+        collector = c;
         break;
       }
     }
 
-    if (collected) {
+    if (collector) {
+      if (!collector.isAttacking && !h.triggeredIds.has(collector.id)) {
+        collector.isAttacking = true;
+        collector.attackFrame = 0;
+        collector.attackTimer = 0;
+      }
       hearts.splice(i, 1);
       playSfx("slash");
       recruitFollower();
@@ -1433,7 +1692,7 @@ function update(dt) {
     const fh = floatHearts[i];
     triggerProximityAttack(fh, fh.w, fh.h);
 
-    let collected = false;
+    let collector = null;
     for (let j = 0; j < horde.length; j++) {
       const c = horde[j];
       const padX = c.w * 0.2;
@@ -1444,12 +1703,17 @@ function update(dt) {
         c.y + padY < fh.y + fh.h - 10 &&
         c.y + c.h > fh.y + 16
       ) {
-        collected = true;
+        collector = c;
         break;
       }
     }
 
-    if (collected) {
+    if (collector) {
+      if (!collector.isAttacking && !fh.triggeredIds.has(collector.id)) {
+        collector.isAttacking = true;
+        collector.attackFrame = 0;
+        collector.attackTimer = 0;
+      }
       floatHearts.splice(i, 1);
       playSfx("slash");
       recruitFollower();
@@ -1530,7 +1794,7 @@ function updateHUD() {
   if (activeBird) {
     const secs = Math.max(0.1, activeBird.timer / 60).toFixed(1);
     if (activeBird.type === "bird") {
-      buffText.textContent = `Kebal Bom: ${secs}s`;
+      buffText.textContent = `Kebal Bom & Kuda: ${secs}s`;
       buffText.classList.remove("slow", "hidden");
     } else {
       buffText.textContent = `Slow Tempo: ${secs}s`;
@@ -1540,6 +1804,21 @@ function updateHUD() {
   } else {
     buffText.classList.add("hidden");
   }
+}
+
+// Pre-render cahaya kuda sekali agar ringan di Android
+const horseGlowCanvas = document.createElement("canvas");
+horseGlowCanvas.width = 256;
+horseGlowCanvas.height = 256;
+{
+  const gctx = horseGlowCanvas.getContext("2d");
+  const grad = gctx.createRadialGradient(128, 128, 16, 128, 128, 128);
+  grad.addColorStop(0, "rgba(255, 235, 130, 0.9)");
+  grad.addColorStop(0.38, "rgba(251, 146, 60, 0.55)");
+  grad.addColorStop(0.7, "rgba(239, 68, 68, 0.25)");
+  grad.addColorStop(1, "rgba(239, 68, 68, 0)");
+  gctx.fillStyle = grad;
+  gctx.fillRect(0, 0, 256, 256);
 }
 
 // 8. RENDERING (BACKGROUND MIRROR SEAMLESS)
@@ -1677,6 +1956,43 @@ function draw() {
     }
   }
 
+  // 4b. Horse (176x176 melintas cepat dengan cahaya api)
+  for (let i = 0; i < horses.length; i++) {
+    const hs = horses[i];
+    const glowAlpha = 0.72 + Math.sin(hs.glowPhase || 0) * 0.2;
+    const glowSize = hs.size * 1.65;
+    const glowX = hs.x + hs.size * 0.5 - glowSize / 2;
+    const glowY = hs.y + hs.size * 0.54 - glowSize / 2;
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = glowAlpha;
+    ctx.drawImage(horseGlowCanvas, glowX, glowY, glowSize, glowSize);
+
+    // Pantulan cahaya hangat di permukaan tanah
+    ctx.fillStyle = "rgba(251, 146, 60, 0.35)";
+    ctx.beginPath();
+    ctx.ellipse(
+      hs.x + hs.size * 0.5,
+      CONFIG.GROUND_Y + 6,
+      hs.size * 0.48,
+      14,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+    ctx.restore();
+
+    const img = assets.horse[hs.frame];
+    if (img) {
+      ctx.drawImage(img, Math.floor(hs.x), Math.floor(hs.y), hs.size, hs.size);
+    } else {
+      ctx.fillStyle = "#f97316";
+      ctx.fillRect(hs.x, hs.y, hs.size, hs.size);
+    }
+  }
+
   // 5. Gerombolan Karakter (192x240)
   const isBombImmune = activeBird && activeBird.type === "bird";
   for (let i = horde.length - 1; i >= 0; i--) {
@@ -1737,6 +2053,27 @@ function draw() {
     const img = assets.explosion[ex.frame];
     if (img) {
       ctx.drawImage(img, Math.floor(ex.x), Math.floor(ex.y), ex.size, ex.size);
+    }
+  }
+
+  // 6b. Efek Api dari Horse (fire-1 s/d fire-3 dengan fade out)
+  for (let i = 0; i < fires.length; i++) {
+    const f = fires[i];
+    const img = assets.fire[f.frame];
+    if (img) {
+      ctx.save();
+      ctx.globalAlpha = f.alpha ?? 1;
+      ctx.drawImage(img, Math.floor(f.x), Math.floor(f.y), f.size, f.size);
+      ctx.restore();
+    }
+  }
+
+  // 7. Peringatan Danger sebelum Horse muncul (danger-1 s/d danger-3)
+  for (let i = 0; i < dangers.length; i++) {
+    const d = dangers[i];
+    const img = assets.danger[d.frame];
+    if (img) {
+      ctx.drawImage(img, Math.floor(d.x), Math.floor(d.y), d.size, d.size);
     }
   }
 }
