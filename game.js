@@ -1,3 +1,4 @@
+const gameStage = document.getElementById("gameStage");
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 
@@ -19,8 +20,10 @@ const overlayTitle = document.getElementById("overlayTitle");
 const overlayDesc = document.getElementById("overlayDesc");
 const startBtn = document.getElementById("startBtn");
 
-// 1. KONFIGURASI GAME (UKURAN 3x LIPAT)
+// 1. KONFIGURASI GAME (RESOLUSI TETAP 16:9 - 1600x900)
 const CONFIG = {
+  STAGE_W: 1600,
+  STAGE_H: 900,
   // Karakter 4:5
   CHAR_W: 192,
   CHAR_H: 240,
@@ -96,12 +99,18 @@ function getFloatHeartBaseY() {
 }
 
 function resizeCanvas() {
-  const prevGroundY = CONFIG.GROUND_Y;
-  canvas.width = window.innerWidth;
-  canvas.height = window.innerHeight;
-  CONFIG.GROUND_Y = canvas.height - CONFIG.TILE_SIZE;
-  CONFIG.LEADER_X = Math.min(Math.max(canvas.width * 0.34, 240), 540);
-  const deltaY = prevGroundY ? CONFIG.GROUND_Y - prevGroundY : 0;
+  if (canvas.width !== CONFIG.STAGE_W || canvas.height !== CONFIG.STAGE_H) {
+    canvas.width = CONFIG.STAGE_W;
+    canvas.height = CONFIG.STAGE_H;
+  }
+
+  CONFIG.GROUND_Y = CONFIG.STAGE_H - CONFIG.TILE_SIZE;
+  CONFIG.LEADER_X = 520;
+
+  const vw = window.visualViewport ? window.visualViewport.width : window.innerWidth;
+  const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  const scale = Math.min(vw / CONFIG.STAGE_W, vh / CONFIG.STAGE_H);
+  gameStage.style.transform = `translate(-50%, -50%) scale(${scale})`;
 
   for (let i = 0; i < tiles.length; i++) {
     tiles[i].y = CONFIG.GROUND_Y;
@@ -116,9 +125,6 @@ function resizeCanvas() {
   for (let i = 0; i < boxes.length; i++) {
     boxes[i].y = getBoxGroundY();
   }
-  for (let i = 0; i < coins.length; i++) {
-    coins[i].y += deltaY;
-  }
   for (let i = 0; i < bombs.length; i++) {
     bombs[i].y = getBombGroundY();
   }
@@ -130,12 +136,16 @@ function resizeCanvas() {
       horde[i].y = getCharGroundY();
     }
   }
-  if (gameState === "ready") {
+  if (gameState === "ready" && tiles.length === 0) {
     fillIdleTilesToScreen();
   }
 }
 
 window.addEventListener("resize", resizeCanvas);
+window.addEventListener("orientationchange", resizeCanvas);
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", resizeCanvas);
+}
 
 // 2. PRELOADER ASET GAMBAR
 const assets = {
@@ -793,9 +803,10 @@ window.addEventListener("keyup", (e) => {
   }
 });
 
-canvas.addEventListener("pointerdown", (e) => {
-  e.preventDefault();
+window.addEventListener("pointerdown", (e) => {
+  if (e.target && e.target.closest("button")) return;
   if (gameState === "playing") {
+    e.preventDefault();
     handleJumpStart();
   }
 });
